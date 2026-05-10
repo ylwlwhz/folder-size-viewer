@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Folder Size Viewer</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --panel-2: #1f2630;
+    --border: #2a313c;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-soft: #1f3b5c;
+    --bar-dir: linear-gradient(90deg, #2a4a6b, #3b6ea3);
+    --bar-file: linear-gradient(90deg, #3a3a3a, #5a5a5a);
+    --danger: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue",
+                 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+    z-index: 10;
+  }
+  .title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .title .total {
+    font-weight: 400;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .breadcrumbs {
+    flex: 1;
+    min-width: 200px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .crumb {
+    color: var(--accent);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .crumb:hover { background: var(--accent-soft); }
+  .crumb-sep { color: var(--muted); }
+  .cd-form {
+    display: flex;
+    gap: 6px;
+  }
+  .cd-form input {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 4px;
+    font: inherit;
+    width: 280px;
+  }
+  .cd-form input:focus { outline: none; border-color: var(--accent); }
+  button {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font: inherit;
+  }
+  button:hover { background: var(--border); }
+  button.primary {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.primary:hover { background: #234a73; }
+  main { padding: 12px 16px 24px; }
+  .row {
+    display: grid;
+    grid-template-columns: 24px 1fr 100px 1fr 60px;
+    gap: 12px;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 4px;
+  }
+  .row.header {
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+  }
+  .row.dir { cursor: pointer; }
+  .row.dir:hover { background: var(--panel); }
+  .icon { text-align: center; }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .name.dir { color: var(--accent); font-weight: 500; }
+  .size {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .pct {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .bar-wrap {
+    background: var(--panel);
+    height: 14px;
+    border-radius: 3px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .bar {
+    height: 100%;
+    background: var(--bar-dir);
+  }
+  .bar.file { background: var(--bar-file); }
+  .loader {
+    color: var(--muted);
+    padding: 24px;
+    text-align: center;
+  }
+  .error {
+    color: var(--danger);
+    background: #2d1417;
+    border: 1px solid #5d2129;
+    padding: 12px;
+    border-radius: 4px;
+    margin: 12px 0;
+  }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+  kbd {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 12px;
+    font-family: ui-monospace, monospace;
+  }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <span>📁 Folder Size Viewer</span>
+    <span class="total" id="total"></span>
+  </div>
+  <div class="controls">
+    <div class="breadcrumbs" id="breadcrumbs"></div>
+    <form class="cd-form" id="cdForm">
+      <input type="text" id="cdInput" placeholder="cd /path/to/dir  或  ~/foo  或  ..">
+      <button type="submit">Go</button>
+    </form>
+    <button id="parentBtn" title="返回上级">⬆ Up</button>
+    <button id="homeBtn" title="回到 ~">🏠 Home</button>
+    <button class="primary" id="refreshBtn" title="清除当前目录及其子目录的缓存并重新扫描">⟳ Refresh</button>
+  </div>
+  <div class="hint">点击文件夹进入；按 <kbd>Backspace</kbd> 返回上级；输入框支持 <code>cd ..</code> / <code>cd ~/foo</code> / 直接输入路径。</div>
+</header>
+
+<main id="main">
+  <div class="loader">Loading…</div>
+</main>
+
+<script>
+let currentPath = null;
+let homePath = null;
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  const units = ['KB','MB','GB','TB','PB'];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2) + ' ' + units[i];
+}
+
+function pathParts(path) {
+  if (path === '/') return [{name: '/', path: '/'}];
+  const parts = path.split('/').filter(Boolean);
+  const out = [{name: '/', path: '/'}];
+  let acc = '';
+  for (const p of parts) {
+    acc += '/' + p;
+    out.push({name: p, path: acc});
+  }
+  return out;
+}
+
+function renderBreadcrumbs(path) {
+  const el = document.getElementById('breadcrumbs');
+  el.innerHTML = '';
+  const parts = pathParts(path);
+  parts.forEach((p, idx) => {
+    const c = document.createElement('span');
+    c.className = 'crumb';
+    c.textContent = p.name;
+    c.title = p.path;
+    c.onclick = () => navigate(p.path);
+    el.appendChild(c);
+    if (idx < parts.length - 1) {
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.textContent = '/';
+      el.appendChild(sep);
+    }
+  });
+}
+
+function renderListing(data) {
+  const main = document.getElementById('main');
+  main.innerHTML = '';
+
+  if (data.error) {
+    const div = document.createElement('div');
+    div.className = 'error';
+    div.textContent = data.error;
+    main.appendChild(div);
+    return;
+  }
+
+  document.getElementById('total').textContent =
+    `共 ${data.children.length} 项 · 总大小 ${fmtSize(data.total)}`;
+
+  const header = document.createElement('div');
+  header.className = 'row header';
+  header.innerHTML = '<div></div><div>名称</div><div class="size">大小</div><div>占比</div><div class="pct">%</div>';
+  main.appendChild(header);
+
+  if (!data.children.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = '(空目录)';
+    main.appendChild(e);
+    return;
+  }
+
+  const max = Math.max(...data.children.map(c => c.size), 1);
+
+  for (const c of data.children) {
+    const row = document.createElement('div');
+    row.className = 'row' + (c.is_dir ? ' dir' : '');
+
+    const icon = document.createElement('div');
+    icon.className = 'icon';
+    icon.textContent = c.is_dir ? '📁' : '📄';
+    row.appendChild(icon);
+
+    const name = document.createElement('div');
+    name.className = 'name' + (c.is_dir ? ' dir' : '');
+    name.textContent = c.name;
+    name.title = c.path;
+    row.appendChild(name);
+
+    const size = document.createElement('div');
+    size.className = 'size';
+    size.textContent = fmtSize(c.size);
+    row.appendChild(size);
+
+    const barWrap = document.createElement('div');
+    barWrap.className = 'bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'bar' + (c.is_dir ? '' : ' file');
+    bar.style.width = (c.size / max * 100).toFixed(2) + '%';
+    barWrap.appendChild(bar);
+    row.appendChild(barWrap);
+
+    const pct = document.createElement('div');
+    pct.className = 'pct';
+    pct.textContent = data.total ? (c.size / data.total * 100).toFixed(1) + '%' : '0%';
+    row.appendChild(pct);
+
+    if (c.is_dir) {
+      row.onclick = () => navigate(c.path);
+    }
+    main.appendChild(row);
+  }
+}
+
+async function navigate(path, force = false) {
+  const main = document.getElementById('main');
+  main.innerHTML = '<div class="loader">扫描中…' +
+    (force ? '（已清除缓存，可能需要一些时间）' : '') + '</div>';
+
+  try {
+    const url = `/api/scan?path=${encodeURIComponent(path)}` + (force ? '&force=1' : '');
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (data.path) {
+      currentPath = data.path;
+      if (!homePath) homePath = data.home;
+      renderBreadcrumbs(currentPath);
+      history.replaceState(null, '', '#' + currentPath);
+    }
+    renderListing(data);
+  } catch (e) {
+    main.innerHTML = '<div class="error">请求失败：' + e + '</div>';
+  }
+}
+
+function resolveCdInput(input) {
+  let target = input.trim();
+  if (target.startsWith('cd ')) target = target.slice(3).trim();
+  if (target === '' || target === '.') return currentPath;
+  if (target === '..') {
+    if (currentPath === '/') return '/';
+    const idx = currentPath.lastIndexOf('/');
+    return idx <= 0 ? '/' : currentPath.slice(0, idx);
+  }
+  if (target === '~' || target.startsWith('~/')) {
+    return homePath + target.slice(1);
+  }
+  if (target.startsWith('/')) return target;
+  // relative
+  return (currentPath === '/' ? '' : currentPath) + '/' + target;
+}
+
+document.getElementById('cdForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('cdInput');
+  const target = resolveCdInput(input.value);
+  if (target) {
+    input.value = '';
+    navigate(target);
+  }
+});
+
+document.getElementById('parentBtn').onclick = () => {
+  if (!currentPath || currentPath === '/') return;
+  const idx = currentPath.lastIndexOf('/');
+  navigate(idx <= 0 ? '/' : currentPath.slice(0, idx));
+};
+
+document.getElementById('homeBtn').onclick = () => navigate(homePath || '~');
+
+document.getElementById('refreshBtn').onclick = () => {
+  if (currentPath) navigate(currentPath, true);
+};
+
+document.addEventListener('keydown', (e) => {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  if (e.key === 'Backspace') {
+    e.preventDefault();
+    document.getElementById('parentBtn').click();
+  }
+});
+
+// Initial load
+const initial = location.hash ? decodeURIComponent(location.hash.slice(1)) : '~';
+navigate(initial);
+</script>
+</body>
+</html>
