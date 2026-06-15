@@ -102,7 +102,7 @@
   main { padding: 12px 16px 24px; }
   .row {
     display: grid;
-    grid-template-columns: 24px 1fr 100px 1fr 60px;
+    grid-template-columns: 24px 1fr 100px 150px 1fr 60px;
     gap: 12px;
     align-items: center;
     padding: 6px 8px;
@@ -135,6 +135,23 @@
     font-variant-numeric: tabular-nums;
     color: var(--muted);
     font-size: 12px;
+  }
+  .mtime {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .root-badge {
+    font-weight: 500;
+    font-size: 12px;
+    color: #f0b429;
+    background: #3a2f12;
+    border: 1px solid #5c4a1a;
+    padding: 1px 8px;
+    border-radius: 10px;
   }
   .bar-wrap {
     background: var(--panel);
@@ -209,6 +226,15 @@ function fmtSize(bytes) {
   return v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2) + ' ' + units[i];
 }
 
+function fmtTime(mtime) {
+  if (mtime == null) return '—';
+  const d = new Date(mtime * 1000);
+  if (isNaN(d.getTime())) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+         `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function pathParts(path) {
   if (path === '/') return [{name: '/', path: '/'}];
   const parts = path.split('/').filter(Boolean);
@@ -253,12 +279,21 @@ function renderListing(data) {
     return;
   }
 
-  document.getElementById('total').textContent =
+  const totalEl = document.getElementById('total');
+  totalEl.textContent =
     `共 ${data.children.length} 项 · 总大小 ${fmtSize(data.total)}`;
+  if (data.is_root) {
+    const badge = document.createElement('span');
+    badge.className = 'root-badge';
+    badge.textContent = '🔓 root';
+    badge.title = '以 sudo 运行，可查看无权限的文件夹';
+    totalEl.appendChild(document.createTextNode(' '));
+    totalEl.appendChild(badge);
+  }
 
   const header = document.createElement('div');
   header.className = 'row header';
-  header.innerHTML = '<div></div><div>名称</div><div class="size">大小</div><div>占比</div><div class="pct">%</div>';
+  header.innerHTML = '<div></div><div>名称</div><div class="size">大小</div><div>修改时间</div><div>占比</div><div class="pct">%</div>';
   main.appendChild(header);
 
   if (!data.children.length) {
@@ -290,6 +325,12 @@ function renderListing(data) {
     size.className = 'size';
     size.textContent = fmtSize(c.size);
     row.appendChild(size);
+
+    const mtime = document.createElement('div');
+    mtime.className = 'mtime';
+    mtime.textContent = fmtTime(c.mtime);
+    mtime.title = mtime.textContent;
+    row.appendChild(mtime);
 
     const barWrap = document.createElement('div');
     barWrap.className = 'bar-wrap';

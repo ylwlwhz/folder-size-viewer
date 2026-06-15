@@ -11,8 +11,28 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-HOME = str(Path.home())
-CACHE_DIR = Path(HOME) / ".cache" / "folder-size-viewer"
+def _resolve_home() -> str:
+    """Home dir of the *invoking* user, even when launched via `sudo`.
+
+    Running under sudo, ``Path.home()`` is ``/root``; we'd rather default the
+    browser to the real user's home, so we honour ``$SUDO_USER``.
+    """
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user and hasattr(os, "geteuid") and os.geteuid() == 0:
+        try:
+            import pwd
+            return pwd.getpwnam(sudo_user).pw_dir
+        except (KeyError, ImportError):
+            pass
+    return str(Path.home())
+
+
+# True when the process can read permission-restricted folders (started via sudo).
+IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+HOME = _resolve_home()
+# Cache lives in the *process* home (e.g. /root under sudo) so the files stay
+# writable by whoever launched the server and don't clobber the user's cache.
+CACHE_DIR = Path.home() / ".cache" / "folder-size-viewer"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_FILE = CACHE_DIR / "sizes.json"
 INDEX_HTML = Path(__file__).parent / "index.html"
@@ -30,6 +50,12 @@ def _load_cache() -> None:
                 data = json.load(f)
             _dir_size_cache = data.get("dir_sizes", {})
             _listing_cache = data.get("listings", {})
+            # Drop pre-mtime listings so they get rebuilt with the new schema;
+            # the expensive dir_sizes cache is kept intact.
+            _listing_cache = {
+                p: r for p, r in _listing_cache.items()
+                if all("mtime" in c for c in r.get("children", []))
+            }
         except Exception:
             _dir_size_cache = {}
             _listing_cache = {}
@@ -82,18 +108,21 @@ def list_directory(path: str, force: bool = False) -> dict:
         if force:
             _invalidate_under(path)
         if not force and path in _listing_cache:
-            return _listing_cache[path]
+            cached = dict(_listing_cache[path])
+            cached["is_root"] = IS_ROOT
+            return cached
 
     if not os.path.isdir(path):
-        return {"path": path, "error": f"Not a directory: {path}"}
+        return {"path": path, "error": f"Not a directory: {path}", "is_root": IS_ROOT}
 
     children = []
     try:
         entries = list(os.scandir(path))
     except PermissionError as e:
-        return {"path": path, "error": f"Permission denied: {e}"}
+        hint = "" if IS_ROOT else "（用 sudo 启动可查看无权限的文件夹）"
+        return {"path": path, "error": f"Permission denied: {e}{hint}", "is_root": IS_ROOT}
     except OSError as e:
-        return {"path": path, "error": str(e)}
+        return {"path": path, "error": str(e), "is_root": IS_ROOT}
 
     # Compute sizes
     for entry in entries:
@@ -101,6 +130,12 @@ def list_directory(path: str, force: bool = False) -> dict:
             is_dir = entry.is_dir(follow_symlinks=False)
         except OSError:
             continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+            mtime = st.st_mtime
+        except OSError:
+            st = None
+            mtime = None
         try:
             if is_dir:
                 with _cache_lock:
@@ -116,18 +151,16 @@ def list_directory(path: str, force: bool = False) -> dict:
                     "path": entry.path,
                     "is_dir": True,
                     "size": size,
+                    "mtime": mtime,
                 })
             else:
-                try:
-                    st = entry.stat(follow_symlinks=False)
-                    size = st.st_size
-                except OSError:
-                    size = 0
+                size = st.st_size if st is not None else 0
                 children.append({
                     "name": entry.name,
                     "path": entry.path,
                     "is_dir": False,
                     "size": size,
+                    "mtime": mtime,
                 })
         except Exception:
             continue
@@ -143,6 +176,7 @@ def list_directory(path: str, force: bool = False) -> dict:
         "parent": parent,
         "total": total,
         "children": children,
+        "is_root": IS_ROOT,
     }
 
     with _cache_lock:
@@ -203,7 +237,7 @@ def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8489)
     args = parser.parse_args()
 
     _load_cache()
@@ -211,6 +245,10 @@ def main():
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Folder Size Viewer running at http://{args.host}:{args.port}")
     print(f"Cache: {CACHE_FILE}")
+    if IS_ROOT:
+        print("Running as root: permission-restricted folders are viewable.")
+    else:
+        print("Tip: launch with `sudo` to view permission-restricted folders.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
